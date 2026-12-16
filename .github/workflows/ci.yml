@@ -150,7 +150,9 @@ jobs:
         id: playwright
         env:
           PLAYWRIGHT_WEB_SERVER_COMMAND: npm run start -- -p 3101
-        run: npm run test:e2e -- --shard=${{ matrix.shard }}/2 --reporter=github,list,blob
+        run: |
+          node scripts/playwright-shards.mjs "$RUNNER_TEMP/playwright-shards"
+          npm run test:e2e -- --test-list "$RUNNER_TEMP/playwright-shards/shard-${{ matrix.shard }}.txt" --reporter=github,list,blob
       - name: Upload Playwright blob report
         uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (steps.playwright.outcome == 'success' || steps.playwright.outcome == 'failure') }}
