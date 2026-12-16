@@ -33,12 +33,20 @@ function discover(...args) {
   return groups(JSON.parse(output));
 }
 
-const [outputDirectory, baselineReport] = process.argv.slice(2);
+const [outputDirectory, ...baselineReports] = process.argv.slice(2);
 const weightsFile = new URL("./playwright-shard-weights.json", import.meta.url);
-if (baselineReport) {
-  // Regenerate weights from a merged Playwright JSON report.
-  const timings = [...groups(JSON.parse(readFileSync(baselineReport, "utf8")))]
-    .map(([key, group]) => [key, Math.ceil(group.duration / 1000)])
+if (baselineReports.length) {
+  // Average each group's cumulative duration across the reports where it ran.
+  const samples = new Map();
+  for (const report of baselineReports) {
+    for (const [key, { duration }] of groups(JSON.parse(readFileSync(report, "utf8")))) {
+      const durations = samples.get(key) ?? [];
+      durations.push(duration);
+      samples.set(key, durations);
+    }
+  }
+  const timings = [...samples]
+    .map(([key, durations]) => [key, Math.ceil(durations.reduce((sum, duration) => sum + duration, 0) / durations.length / 1000)])
     .sort(([a], [b]) => a.localeCompare(b));
   writeFileSync(weightsFile, JSON.stringify(Object.fromEntries(timings), null, 2) + "\n");
 }
@@ -47,18 +55,32 @@ const timings = JSON.parse(readFileSync(weightsFile, "utf8"));
 const fullSuite = discover();
 const known = Object.values(timings).filter(seconds => seconds > 0).sort((a, b) => a - b);
 const fallback = known[Math.floor(known.length / 2)] ?? 1;
-const planned = [...fullSuite.keys()]
-  .map(key => ({ key, seconds: timings[key] ?? fallback }))
-  .sort((a, b) => b.seconds - a.seconds || a.key.localeCompare(b.key));
-const shards = Array.from({ length: shardCount }, () => ({ seconds: 0, keys: [] }));
+const projects = new Map();
+for (const key of fullSuite.keys()) {
+  const project = key.slice(0, key.indexOf(" › "));
+  const entries = projects.get(project) ?? [];
+  entries.push({ key, seconds: timings[key] ?? fallback });
+  projects.set(project, entries);
+}
 
-for (const { key, seconds } of planned) {
-  const shard = shards.reduce((lightest, candidate) =>
-    candidate.seconds < lightest.seconds ||
-    (candidate.seconds === lightest.seconds && candidate.keys.length < lightest.keys.length)
-      ? candidate : lightest);
-  shard.keys.push(key);
-  shard.seconds += seconds;
+const emptyShards = () => Array.from({ length: shardCount }, () => ({ seconds: 0, keys: [] }));
+const byLoad = (a, b) => a.seconds - b.seconds || a.keys.length - b.keys.length;
+const shards = emptyShards();
+for (const [, entries] of [...projects].sort(([a], [b]) => a.localeCompare(b))) {
+  // Spread each browser's work so timing changes in one project affect both runners.
+  const projectShards = emptyShards();
+  entries.sort((a, b) => b.seconds - a.seconds || a.key.localeCompare(b.key));
+  for (const { key, seconds } of entries) {
+    const shard = projectShards.reduce((a, b) => byLoad(a, b) <= 0 ? a : b);
+    shard.keys.push(key);
+    shard.seconds += seconds;
+  }
+  const lightestFirst = [...shards].sort(byLoad);
+  projectShards.sort((a, b) => byLoad(b, a));
+  for (const [index, projectShard] of projectShards.entries()) {
+    lightestFirst[index].keys.push(...projectShard.keys);
+    lightestFirst[index].seconds += projectShard.seconds;
+  }
 }
 
 mkdirSync(outputDirectory, { recursive: true });
