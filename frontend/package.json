@@ -43,6 +43,6 @@
     "postcss": "$postcss",
     "sharp": "0.35.5",
     "source-map-js": "1.2.2",
-    "minimatch@^10.2.2": "11.0.3"
+    "minimatch@^10.2.2": "11.0.13"
   }
 }

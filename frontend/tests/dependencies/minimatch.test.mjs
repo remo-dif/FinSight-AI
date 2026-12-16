@@ -6,12 +6,14 @@ const require = createRequire(import.meta.url);
 const parserRequire = createRequire(require.resolve("@typescript-eslint/typescript-estree"));
 const modern = parserRequire("minimatch");
 
-test("TypeScript parser glob preprocessing respects the expansion limit", () => {
-  const matcher = new modern.Minimatch(Array(7).fill("**/../a/b").join("/"), {
-    optimizationLevel: 2,
-    braceExpandMax: 8
-  });
-  assert.ok(matcher.set.length <= 8, `Generated ${matcher.set.length} patterns; expected at most 8`);
+test("TypeScript parser glob preprocessing rejects patterns over the expansion limit", () => {
+  assert.throws(
+    () => new modern.Minimatch(Array(7).fill("**/../a/b").join("/"), {
+      optimizationLevel: 2,
+      braceExpandMax: 8
+    }),
+    { name: "RangeError", message: /too many patterns/ }
+  );
 });
 
 test("TypeScript parser default-project matching retains dotfile and glob behavior", () => {
