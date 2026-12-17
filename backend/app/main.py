@@ -22,6 +22,7 @@ from app.core.rate_limit import (
     get_trusted_forwarded_scheme,
 )
 from app.core.redis import create_redis_client
+from app.core.upload_body_limit import UploadBodyLimitMiddleware
 
 configure_logging()
 
@@ -84,6 +85,11 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=422, content=jsonable_encoder({"detail": errors}))
         return await request_validation_exception_handler(request, exc)
 
+    # Allow bounded multipart framing in addition to the file-specific limit.
+    app.add_middleware(
+        UploadBodyLimitMiddleware,
+        max_bytes=settings.max_upload_mb * 1024 * 1024 + 64 * 1024,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
