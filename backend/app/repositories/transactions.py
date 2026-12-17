@@ -150,6 +150,19 @@ class TransactionRepository:
         query = query.group_by(Transaction.category)
         return {category: abs(total or Decimal(0)) for category, total in self.db.execute(query)}
 
+    def budget_evidence(self, user_id: UUID, currency: str):
+        is_expense = Transaction.amount < 0
+        # Fetch totals and provenance from the same statement without loading ORM rows.
+        category_total = func.sum(case((is_expense, -Transaction.amount), else_=0)).over(
+            partition_by=Transaction.category
+        )
+        return self.db.execute(
+            select(Transaction.id, Transaction.category, is_expense, category_total).where(
+                Transaction.user_id == user_id,
+                func.upper(Transaction.currency) == currency,
+            )
+        ).yield_per(1000)
+
     def top_merchants(
         self, user_id: UUID, limit: int = 10, currency: str | None = None
     ) -> dict[str, Decimal]:

@@ -7,24 +7,27 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401
+from app.agents.tools import FinanceToolLayer
 from app.core.database import Base
-from app.core.upload_body_limit import UploadBodyLimitMiddleware
 from app.models.finance import Transaction
 from app.models.user import User
 from app.repositories import transactions
+from app.services.analytics import FinanceAnalyticsService
 
 
 async def test_upload_body_limit_checks_headers_and_stream_before_parsing():
     app = FastAPI()
-    app.add_middleware(UploadBodyLimitMiddleware, max_bytes=512)
     calls = []
 
-    @app.post("/api/uploads")
+    @app.post("/api/uploads", max_body_size=512)
     async def upload(file: UploadFile):
         calls.append(await file.read())
         return {"size": len(calls[-1])}
 
+    form_headers = {"content-type": "multipart/form-data; boundary=sample"}
+
     async def oversized_stream():
+        yield b'--sample\r\nContent-Disposition: form-data; name="file"; filename="sample.txt"\r\n\r\n'
         yield b"a" * 256
         yield b"b" * 257
         pytest.fail("The middleware read past the size limit")
@@ -32,12 +35,12 @@ async def test_upload_body_limit_checks_headers_and_stream_before_parsing():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        for headers in ({}, {"content-length": "1"}):
+        for headers in (form_headers, {**form_headers, "content-length": "1"}):
             response = await client.post(
                 "/api/uploads", content=oversized_stream(), headers=headers
             )
             assert response.status_code == 413
-        response = await client.post("/api/uploads", content=b"a" * 513)
+        response = await client.post("/api/uploads", content=b"a" * 513, headers=form_headers)
         assert response.status_code == 413
         assert calls == []
         response = await client.post("/api/uploads", files={"file": ("sample.txt", b"ok")})
@@ -74,5 +77,12 @@ def test_analysis_rejects_overflow_and_listing_breaks_date_ties(monkeypatch):
             assert len(scoped) == 2
             paged = [repo.list_for_user(owner.id, limit=1, offset=index)[0] for index in range(3)]
             assert paged == sorted(rows, key=lambda row: (row.posted_at, row.id), reverse=True)
+            tools = FinanceToolLayer(FinanceAnalyticsService(repo))
+            tools.configure_context("2025-02", "USD")
+            budget = tools.generate_budget(owner.id)
+            assert budget["Other"] == "1.00"
+            assert budget["_evidence"]["source_transaction_ids"] == sorted(
+                str(row.id) for row in rows
+            )
     finally:
         engine.dispose()
