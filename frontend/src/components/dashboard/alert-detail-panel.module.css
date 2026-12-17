@@ -1,0 +1,27 @@
+.header {
+  @apply border-b border-border p-4 sm:p-5;
+}
+
+.merchant {
+  @apply mt-2 break-words text-xl font-semibold leading-tight sm:text-2xl;
+}
+
+.body {
+  @apply grid min-w-0 lg:grid-cols-[minmax(0,1.05fr)_minmax(300px,0.95fr)];
+}
+
+.context {
+  @apply min-w-0 space-y-6 p-4 sm:p-5;
+}
+
+.signal {
+  @apply border-l-[3px] border-accent pl-4;
+}
+
+.facts {
+  @apply mt-3 grid grid-cols-2 gap-x-5 gap-y-4 text-sm;
+}
+
+.actions {
+  @apply min-w-0 border-t border-border bg-background/60 p-4 sm:p-5 lg:border-l lg:border-t-0;
+}

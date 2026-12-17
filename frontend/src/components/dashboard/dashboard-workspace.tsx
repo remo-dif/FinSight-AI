@@ -15,10 +15,8 @@ import {
   UserCheck,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { formatAmount, TransactionsTable } from "@/components/dashboard/transactions-table";
-import { CaseWorkflow } from "@/components/dashboard/case-workflow";
-import { CaseDocuments } from "@/components/dashboard/case-documents";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { TransactionsTable } from "@/components/dashboard/transactions-table";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
 import {
@@ -46,6 +44,18 @@ const UploadPanel = dynamic(
   () => import("@/components/uploads/upload-panel").then((module) => module.UploadPanel),
   { ssr: false, loading: DrawerPanelLoading }
 );
+
+const AlertDetailPanel = dynamic(
+  () => import("@/components/dashboard/alert-detail-panel").then((module) => module.AlertDetailPanel),
+  { loading: DrawerPanelLoading }
+);
+
+const desktopCaseLayout = "(min-width: 1280px)";
+function subscribeToDesktopLayout(onChange: () => void) {
+  const layout = window.matchMedia(desktopCaseLayout);
+  layout.addEventListener("change", onChange);
+  return () => layout.removeEventListener("change", onChange);
+}
 
 type ToolDrawer = "session" | "copilot" | "upload" | null;
 
@@ -146,7 +156,12 @@ export function CasesWorkspace({ initialQueue, initialSelectedId }: { initialQue
   const [focusDetailRequested, setFocusDetailRequested] = useState(Boolean(initialSelectedId));
   const [drawer, setDrawer] = useState<ToolDrawer>(null);
   const drawerTriggerRef = useRef<HTMLElement | null>(null);
-  const detailHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [detailHeading, setDetailHeading] = useState<HTMLHeadingElement | null>(null);
+  const desktopPreview = useSyncExternalStore(
+    subscribeToDesktopLayout,
+    () => window.matchMedia(desktopCaseLayout).matches,
+    () => false
+  );
   const navigatorHeadingRef = useRef<HTMLHeadingElement>(null);
   const listPosition = useRef<{ id: string; top: number } | null>(null);
   const restoreList = useRef(false);
@@ -178,16 +193,14 @@ export function CasesWorkspace({ initialQueue, initialSelectedId }: { initialQue
   }, []);
 
   useEffect(() => {
-    if (!focusDetailRequested || !selectedId) return;
-    const heading = detailHeadingRef.current;
-    if (heading) {
-      heading.focus({ preventScroll: true });
-      const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
-      const headingTop = heading.getBoundingClientRect().top;
-      window.scrollBy({ top: headingTop - headerBottom - 16 });
-    }
-    setFocusDetailRequested(false);
-  }, [focusDetailRequested, selectedId]);
+    if (!focusDetailRequested || !selectedId || !detailHeading) return;
+    detailHeading.focus({ preventScroll: true });
+    const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+    const headingTop = detailHeading.getBoundingClientRect().top;
+    window.scrollBy({ top: headingTop - headerBottom - 16 });
+    // A deep link can show the requested-case heading before the detail chunk mounts.
+    if (detailHeading.closest("#selected-alert-panel")) setFocusDetailRequested(false);
+  }, [detailHeading, focusDetailRequested, selectedId]);
 
   useEffect(() => {
     if (selectedId || !restoreList.current) return;
@@ -253,12 +266,13 @@ export function CasesWorkspace({ initialQueue, initialSelectedId }: { initialQue
         }} />
         </div>
         <div className={selectedId ? "min-w-0" : "hidden min-w-0 xl:block"}>
-        {selectedCase ? (
+        {selectedCase && (selectedId || desktopPreview) ? (
           <AlertDetailPanel
             caseRecord={selectedCase}
+            displayStatus={statusLabel(selectedCase.status, t)}
             canMutate={Boolean(token)}
             onDrawerChange={changeDrawer}
-            headingRef={detailHeadingRef}
+            headingRef={setDetailHeading}
             onReturnToList={returnToCaseList}
           />
         ) : selectedId ? (
@@ -271,7 +285,7 @@ export function CasesWorkspace({ initialQueue, initialSelectedId }: { initialQue
             isLoading={queueStatus === "loading" || requestedCase.fetchStatus === "fetching"}
             error={requestedCase.error}
             onRetry={() => void requestedCase.refetch()}
-            headingRef={detailHeadingRef}
+            headingRef={setDetailHeading}
           />
           </div>
         ) : null}
@@ -300,7 +314,7 @@ function RequestedCaseState({
   isLoading: boolean;
   error: Error | null;
   onRetry: () => void;
-  headingRef: { current: HTMLHeadingElement | null };
+  headingRef: (heading: HTMLHeadingElement | null) => void;
 }) {
   const t = useTranslations();
   const isNotFound = error instanceof ApiError && error.status === 404;
@@ -491,107 +505,6 @@ function QueueStatePanel({
       ) : null}
     </Panel>
   );
-}
-
-function AlertDetailPanel({
-  caseRecord,
-  canMutate,
-  onDrawerChange,
-  headingRef,
-  onReturnToList
-}: {
-  caseRecord?: InvestigationCase;
-  canMutate: boolean;
-  onDrawerChange: (drawer: ToolDrawer, trigger?: HTMLElement) => void;
-  headingRef: { current: HTMLHeadingElement | null };
-  onReturnToList: () => void;
-}) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const userDataEpoch = useSessionStore((state) => state.userDataEpoch);
-  const caseDetail = useQuery({
-    queryKey: caseDetailQueryKey(caseRecord?.id ?? "none"),
-    queryFn: () => {
-      if (!caseRecord) throw new Error("A case must be selected");
-      return fetchCaseDetail(caseRecord.id);
-    },
-    enabled: Boolean(caseRecord && canMutate),
-    retry: false
-  });
-
-  return (
-    <Panel id="selected-alert-panel" as="section" className="min-w-0 p-0" aria-labelledby="selected-alert-heading">
-      <div className="border-b border-border p-4 sm:p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 ref={headingRef} id="selected-alert-heading" tabIndex={-1} className="scroll-mt-28 text-xs font-semibold uppercase tracking-wide text-muted">{t("selectedAlert")}</h2>
-            <p className="mt-2 break-words text-xl font-semibold leading-tight sm:text-2xl">
-              {caseRecord?.merchant ?? t("noAlertSelected")}
-            </p>
-            <p className="mt-2 break-all text-xs text-muted">
-              <span className="font-semibold text-foreground">{t("caseId")}</span>{" "}
-              <span className="select-text">{caseRecord?.id ?? "--"}</span>
-            </p>
-          </div>
-          <Button type="button" variant="secondary" size="touch" className="shrink-0 xl:hidden" onClick={onReturnToList}>
-            <ArrowLeft aria-hidden className="h-4 w-4" />{t("viewCaseList")}
-          </Button>
-        </div>
-
-        <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 text-sm">
-          <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">{t("status")}</dt><dd className="mt-1 inline-flex rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 font-semibold">{caseRecord ? statusLabel(caseRecord.status, t) : "--"}</dd></div>
-          <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">{t("assignment")}</dt><dd className="mt-2 font-medium">{caseRecord?.assignee_name ?? t("unassigned")}</dd></div>
-        </dl>
-      </div>
-
-      <div className="grid min-w-0 lg:grid-cols-[minmax(0,1.05fr)_minmax(300px,0.95fr)]">
-        <div className="min-w-0 space-y-6 p-4 sm:p-5">
-          <section aria-labelledby="signal-heading" className="border-l-[3px] border-accent pl-4">
-            <h3 id="signal-heading" className="text-sm font-semibold">{t("whyFlagged")}</h3>
-            <p className="mt-2 break-words text-lg font-semibold leading-snug">{caseRecord?.category ?? t("awaitingSelection")}</p>
-            <p className="mt-2 break-words text-sm leading-6 text-muted">{caseRecord?.description ?? t("selectCaseForInvestigation")}</p>
-          </section>
-
-          <div className="space-y-6 border-t border-border pt-5">
-            <section aria-labelledby="financial-context-heading">
-              <h3 id="financial-context-heading" className="text-sm font-semibold">{t("financialContext")}</h3>
-              <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-4 text-sm">
-                <CaseFactItem label={t("exposure")} value={caseRecord ? formatAmount(caseRecord, locale) : "--"} />
-                <CaseFactItem label={t("posted")} value={caseRecord?.posted_at ?? "--"} />
-                <CaseFactItem label={t("detectionSource")} value={caseRecord?.source ?? "--"} />
-              </dl>
-            </section>
-
-            <section aria-labelledby="supporting-documents-heading" className="border-t border-border pt-5">
-              <h3 id="supporting-documents-heading" className="text-sm font-semibold">{t("supportingDocuments")}</h3>
-              <p className="mt-2 text-sm leading-6 text-muted">{t("caseDocumentsScope")}</p>
-              {caseRecord ? <CaseDocuments key={`${caseRecord.id}:${userDataEpoch}`} caseId={caseRecord.id} canMutate={canMutate} isClosed={caseRecord.status === "resolved" && (caseRecord.decision === "escalate" || caseRecord.decision === "request_verification")} /> : null}
-              <button type="button" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-accent underline-offset-4 hover:underline" onClick={(event) => onDrawerChange("upload", event.currentTarget)}>
-                {t("uploadDocument")}
-              </button>
-            </section>
-          </div>
-        </div>
-
-        {caseRecord ? <section aria-labelledby="case-actions-heading" className="min-w-0 border-t border-border bg-background/60 p-4 sm:p-5 lg:border-l lg:border-t-0">
-          <h3 id="case-actions-heading" className="mb-4 text-xs font-semibold uppercase tracking-wide text-muted">{t("caseActions")}</h3>
-          <CaseWorkflow
-            key={`${caseRecord.id}:${canMutate}:${userDataEpoch}`}
-            caseRecord={caseRecord}
-            detail={caseDetail.data}
-            canMutate={canMutate}
-            isDetailLoading={caseDetail.isLoading}
-            isDetailError={caseDetail.isError}
-            onRetryDetail={() => void caseDetail.refetch()}
-          />
-        </section> : null}
-      </div>
-    </Panel>
-  );
-}
-
-function CaseFactItem({ label, value }: { label: string; value: string }) {
-  return <div className="min-w-0"><dt className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</dt><dd className="mt-1 break-words font-semibold">{value}</dd></div>;
 }
 
 function SummaryItem({ label, value, tone }: { label: string; value: string; tone?: "danger" }) {
