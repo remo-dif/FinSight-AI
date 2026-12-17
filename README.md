@@ -1,6 +1,12 @@
 # FinSight-AI
 
-Build an auditable investigation dossier with evidence and decisions.
+FinSight AI is a fraud investigation workspace. Analysts triage a queue of cases, review transaction signals and linked evidence, record decisions, and export an auditable dossier as PDF or JSON.
+
+![FinSight AI case queue and selected case detail, including why the case was flagged and its financial context](docs/case-workflow.png)
+
+*Case queue and detail view with synthetic data.*
+
+[Portfolio case study: restoring keyboard focus in the case workflow (Italian)](docs/portfolio-focus-casi-it.md) · [Local setup](#technical-reference-detailed-setup)
 
 ## What it does today
 
@@ -16,12 +22,6 @@ Build an auditable investigation dossier with evidence and decisions.
 - It does not perform OCR; image uploads have metadata but no extracted text.
 - Some risk, graph, and timeline panels are illustrative UI rather than detection pipelines.
 - The dossier hash is not a digital signature or proof of the PDF's authenticity.
-
-## Three-step demo quick start
-
-1. Complete the [detailed local prerequisites and environment setup](#technical-reference-detailed-setup), including Docker Compose, distinct secrets, and a non-secret provider placeholder for offline-only features. Keep `APP_ENV=development`, `STORAGE_BACKEND=local`, and `EMBEDDING_BACKEND=local`.
-2. Run the documented Compose build, database/Redis startup, and Alembic migration commands below; then start the backend and frontend containers.
-3. Seed local synthetic cases with `docker compose exec backend python -m scripts.seed_demo`. Sign in using the development-only credentials in [the dossier guide](docs/dossier-export.md). No model-provider call is needed for the seed.
 
 **Deployment status:** current deployed infrastructure has not been verified. AWS files describe historical and repository-supported designs, not evidence of a live deployment.
 
@@ -48,6 +48,14 @@ Build an auditable investigation dossier with evidence and decisions.
 - Configured AWS deployment primitives for ECS Fargate, RDS PostgreSQL, CloudWatch Logs, Secrets Manager, GitHub OIDC, and per-commit GHCR image deployment.
 
 ## Technical reference: detailed setup
+
+### Three-step demo quick start
+
+1. Complete the local prerequisites and environment setup below, including Docker Compose, distinct secrets, and a non-secret provider placeholder for offline-only features. Keep `APP_ENV=development`, `STORAGE_BACKEND=local`, and `EMBEDDING_BACKEND=local`.
+2. Run the Compose build, database/Redis startup, and Alembic migration commands below, then start the backend and frontend containers.
+3. Seed local synthetic cases with `docker compose exec backend python -m scripts.seed_demo`. Sign in using the development-only credentials in [the dossier guide](docs/dossier-export.md). No model-provider call is needed for the seed.
+
+### Prerequisites and environment
 
 Requirements: Docker Engine/Desktop with a current Compose v2 supporting
 `env_file.required` and `up --wait`. Run commands from the repository root.
