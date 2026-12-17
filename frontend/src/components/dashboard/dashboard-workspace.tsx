@@ -136,6 +136,7 @@ export function CasesWorkspace({ initialQueue, initialSelectedId }: { initialQue
   const t = useTranslations();
   const loginHref = useLoginHref();
   const { token, cases, queueStatus, activeCases, userDataEpoch } = useCaseQueue(initialQueue);
+  const sessionRestoreSettled = useSessionStore((state) => state.sessionRestoreSettled);
   // Explicit navigation is a request to resolve an ID under the current session.
   // A case selected from the loaded queue belongs to that queue's session.
   const [selection, setSelection] = useState<{ id: string | null; epoch: number | null }>({
@@ -236,6 +237,7 @@ export function CasesWorkspace({ initialQueue, initialSelectedId }: { initialQue
         loginHref={loginHref}
         hasCaseContext={!showQueueState}
         canUseCopilot={Boolean(token)}
+        reserveCopilotSpace={initialQueue?.status === "live" && queueStatus === "live" && !sessionRestoreSettled}
         onDrawerChange={changeDrawer}
       />
 
@@ -376,6 +378,7 @@ function WorkspaceToolbar({
   loginHref,
   hasCaseContext,
   canUseCopilot,
+  reserveCopilotSpace,
   onDrawerChange
 }: {
   queueStatus: "demo" | "loading" | "live" | "error";
@@ -384,13 +387,14 @@ function WorkspaceToolbar({
   loginHref: string;
   hasCaseContext: boolean;
   canUseCopilot: boolean;
+  reserveCopilotSpace: boolean;
   onDrawerChange: (drawer: ToolDrawer, trigger?: HTMLElement) => void;
 }) {
   const t = useTranslations();
   const tools: Array<{ id: Exclude<ToolDrawer, null>; label: string; icon: typeof UserCheck }> = [
     { id: "session", label: queueStatus !== "demo" ? t("sessionActive") : t("signIn"), icon: UserCheck },
     ...(hasCaseContext ? [
-      ...(canUseCopilot ? [{ id: "copilot" as const, label: t("askCopilot"), icon: MessageSquareText }] : []),
+      ...(canUseCopilot || reserveCopilotSpace ? [{ id: "copilot" as const, label: t("askCopilot"), icon: MessageSquareText }] : []),
       { id: "upload" as const, label: t("uploadEvidence"), icon: FileUp }
     ] : [])
   ];
@@ -417,6 +421,13 @@ function WorkspaceToolbar({
         {tools.map((tool) => {
           const Icon = tool.icon;
           const active = drawer === tool.id;
+          const toolLayout = "inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-semibold";
+          // Keep the authenticated toolbar's wrapping stable while the client restores its token.
+          if (tool.id === "copilot" && !canUseCopilot) {
+            return <span key={tool.id} className={toolLayout + " invisible"} aria-hidden="true">
+              <Icon aria-hidden className="h-4 w-4" />{tool.label}
+            </span>;
+          }
           if (tool.id === "session" && queueStatus === "demo") {
             return <Link key={tool.id} className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-white px-3 text-sm font-semibold text-muted transition hover:border-accent/60 hover:text-foreground" href={loginHref as never}><Icon aria-hidden className="h-4 w-4" />{tool.label}</Link>;
           }
@@ -424,7 +435,7 @@ function WorkspaceToolbar({
             <button
               key={tool.id}
               type="button"
-              className={`inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition ${
+              className={`${toolLayout} transition ${
                 active
                   ? "border-accent bg-accent/10 text-accent"
                   : "border-border bg-white text-muted hover:border-accent/60 hover:text-foreground"

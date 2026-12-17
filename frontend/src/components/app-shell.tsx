@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import type { Route } from "next";
-import { CasesWorkspace, TriageWorkspace } from "@/components/dashboard/dashboard-workspace";
+import type { ReactNode } from "react";
+import { TriageWorkspace } from "@/components/dashboard/dashboard-workspace";
 import { EvidenceWorkspace } from "@/components/evidence/evidence-workspace";
 import { MobileNavigation, type MobileNavigationItem } from "@/components/mobile-navigation";
 import { localeLabels, locales, useLocale, useLocalizedPath, useTranslations } from "@/i18n/context";
@@ -77,11 +78,11 @@ const routeCopy: Record<WorkspaceRoute, { eyebrow: MessageKey; title: MessageKey
 export function AppShell({
   activeRoute,
   initialQueue,
-  selectedCaseId
+  children
 }: {
   activeRoute: WorkspaceRoute;
   initialQueue?: InitialCaseQueue;
-  selectedCaseId?: string;
+  children?: ReactNode;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -190,7 +191,7 @@ export function AppShell({
                 </div>
               </div>
               {activeRoute === "triage" ? <TriageWorkspace initialQueue={initialQueue} /> : null}
-              {activeRoute === "cases" ? <CasesWorkspace initialQueue={initialQueue} initialSelectedId={selectedCaseId} /> : null}
+              {activeRoute === "cases" ? children : null}
               {activeRoute === "evidence" ? <EvidenceWorkspace /> : null}
             </section>
             )}
