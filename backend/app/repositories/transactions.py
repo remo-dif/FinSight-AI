@@ -10,6 +10,8 @@ from app.models.finance import Transaction
 from app.schemas.finance import TransactionCreate
 from app.services.financial_context import reporting_currency
 
+MAX_ANALYSIS_ROWS = 10_000
+
 
 class TransactionRepository:
     def __init__(self, db: Session) -> None:
@@ -50,9 +52,17 @@ class TransactionRepository:
         if month:
             start, end = self._month_range(month)
             query = query.where(Transaction.posted_at >= start, Transaction.posted_at < end)
-        return selected, list(
-            self.db.scalars(query.order_by(Transaction.posted_at, Transaction.id))
+        rows = list(
+            self.db.scalars(
+                query.order_by(Transaction.posted_at, Transaction.id).limit(MAX_ANALYSIS_ROWS + 1)
+            )
         )
+        if len(rows) > MAX_ANALYSIS_ROWS:
+            raise ValueError(
+                f"Analysis supports up to {MAX_ANALYSIS_ROWS:,} transactions. "
+                "Use a narrower reporting period for analyses that support it."
+            )
+        return selected, rows
 
     def create_many(self, user_id: UUID, items: list[TransactionCreate]) -> list[Transaction]:
         rows = [Transaction(user_id=user_id, **item.model_dump()) for item in items]
@@ -79,7 +89,11 @@ class TransactionRepository:
             query = query.where(Transaction.posted_at >= start_date)
         if end_date:
             query = query.where(Transaction.posted_at <= end_date)
-        query = query.order_by(Transaction.posted_at.desc()).offset(offset).limit(limit)
+        query = (
+            query.order_by(Transaction.posted_at.desc(), Transaction.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
         return list(self.db.scalars(query))
 
     def list_for_risk_analysis(
@@ -135,6 +149,19 @@ class TransactionRepository:
             )
         query = query.group_by(Transaction.category)
         return {category: abs(total or Decimal(0)) for category, total in self.db.execute(query)}
+
+    def budget_evidence(self, user_id: UUID, currency: str):
+        is_expense = Transaction.amount < 0
+        # Fetch totals and provenance from the same statement without loading ORM rows.
+        category_total = func.sum(case((is_expense, -Transaction.amount), else_=0)).over(
+            partition_by=Transaction.category
+        )
+        return self.db.execute(
+            select(Transaction.id, Transaction.category, is_expense, category_total).where(
+                Transaction.user_id == user_id,
+                func.upper(Transaction.currency) == currency,
+            )
+        ).yield_per(1000)
 
     def top_merchants(
         self, user_id: UUID, limit: int = 10, currency: str | None = None

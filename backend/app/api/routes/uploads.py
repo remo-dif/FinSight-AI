@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_async_db
 from app.core.security import require_role_async
 from app.models.finance import UploadedFile
@@ -42,7 +43,11 @@ async def list_uploads(
     ]
 
 
-@router.post("", response_model=UploadResponse)
+@router.post(
+    "",
+    response_model=UploadResponse,
+    max_body_size=settings.max_upload_mb * 1024 * 1024 + 64 * 1024,
+)
 async def upload_file(
     file: Annotated[UploadFile, File()],
     user: Annotated[User, Depends(upload_user)],

@@ -96,13 +96,19 @@ class FinanceToolLayer:
 
     def generate_budget(self, user_id: UUID) -> dict:
         # Preserve the legacy history / 3 rule, explicitly labelled as an estimate.
-        currency, rows = self.analytics.repository.rows_for_analysis(
-            user_id, currency=self.currency
-        )
-        amounts = defaultdict(lambda: Decimal("0.00"))
-        for row in rows:
-            if row.amount < 0:
-                amounts[row.category] -= row.amount
+        repository = self.analytics.repository
+        currency = repository.currency_scope(user_id, self.currency)
+        amounts = {}
+        expense_ids = defaultdict(list)
+        source_ids = []
+        for transaction_id, category, is_expense, total in repository.budget_evidence(
+            user_id, currency
+        ):
+            source_id = str(transaction_id)
+            source_ids.append(source_id)
+            if is_expense:
+                amounts[category] = total
+                expense_ids[category].append(source_id)
         values = {k: (v / Decimal(3)).quantize(Decimal("0.01")) for k, v in amounts.items()}
         facts = [
             {
@@ -111,16 +117,17 @@ class FinanceToolLayer:
                 "amount": str(v),
                 "currency": currency,
                 "period": "all history",
-                "transaction_ids": sorted(
-                    str(r.id) for r in rows if r.category == k and r.amount < 0
-                ),
+                "transaction_ids": sorted(expense_ids[k]),
             }
             for k, v in sorted(values.items())
         ]
         return self._publish(
             {
                 **{k: str(v) for k, v in values.items()},
-                "_evidence": self._evidence(currency, "all history", facts, rows, "budget"),
+                "_evidence": {
+                    **self._evidence(currency, "all history", facts, (), "budget"),
+                    "source_transaction_ids": sorted(source_ids),
+                },
             }
         )
 
