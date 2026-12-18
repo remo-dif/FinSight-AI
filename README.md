@@ -6,7 +6,7 @@ FinSight AI is a fraud investigation workspace. Analysts triage a queue of cases
 
 *Case queue and detail view with synthetic data.*
 
-[Portfolio case study: restoring keyboard focus in the case workflow (Italian)](docs/portfolio-focus-casi-it.md) · [Local setup](#technical-reference-detailed-setup)
+[Portfolio case study: restoring keyboard focus in the case workflow](docs/portfolio-focus-restoration.md) · [Local setup](#technical-reference-detailed-setup)
 
 ## What it does today
 
