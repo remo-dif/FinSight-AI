@@ -224,6 +224,21 @@ def test_currency_is_normalized_before_grouping():
     assert velocity[0].evidence["currency"] == "EUR"
 
 
+def test_evaluation_accepts_single_pass_iterables_without_mutating_source_records():
+    rows = [
+        transaction("iterable-1", "2026-01-01", "  Vendor   Name ", "-10", " eur "),
+        transaction("iterable-2", "2026-01-02", "vendor name", "-10", "EUR"),
+    ]
+
+    signals = evaluate_risk_signals(iter(rows))
+
+    duplicate = by_type(signals, "duplicate_payment_candidate")[0]
+    assert duplicate.evidence["merchant_normalized"] == "vendor name"
+    assert duplicate.evidence["currency"] == "EUR"
+    assert rows[0].merchant == "  Vendor   Name "
+    assert rows[0].currency == " eur "
+
+
 @pytest.mark.parametrize("amount", [Decimal("NaN"), Decimal("Infinity"), 10.0])
 def test_non_finite_or_non_decimal_transaction_amounts_fail_closed(amount):
     row = replace(transaction("invalid-amount", "2026-01-01", "Vendor", "-10.00"), amount=amount)

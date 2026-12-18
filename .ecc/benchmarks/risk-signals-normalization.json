@@ -1,0 +1,17 @@
+{
+  "benchmark": "python -m benchmarks.benchmark_risk_signals --records 5000 --iterations 50",
+  "before": {
+    "median_ms": 44.299549888819456,
+    "min_ms": 43.023900128901005,
+    "peak_mib": 4.13447380065918,
+    "records": 5000,
+    "signals": 1872
+  },
+  "after": {
+    "median_ms": 40.93919997103512,
+    "min_ms": 39.68329983763397,
+    "peak_mib": 5.037086486816406,
+    "records": 5000,
+    "signals": 1872
+  }
+}

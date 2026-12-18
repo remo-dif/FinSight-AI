@@ -20,6 +20,18 @@ class RiskTransaction(Protocol):
     currency: str
 
 
+@dataclass(slots=True)
+class _Payment:
+    """Validated, normalized view shared by every risk rule."""
+
+    id: UUID
+    posted_at: date
+    merchant: str
+    merchant_key: str
+    amount: Decimal
+    currency: str
+
+
 @dataclass(frozen=True)
 class RiskSignalConfig:
     duplicate_window_days: int = 3
@@ -84,7 +96,7 @@ def _signal_id(
     return f"{signal_type}_v1_{uuid5(NAMESPACE_URL, identity)}"
 
 
-def _payments(rows: Iterable[RiskTransaction]) -> list[RiskTransaction]:
+def _payments(rows: Iterable[RiskTransaction]) -> list[_Payment]:
     unique: dict[UUID, RiskTransaction] = {}
     for row in rows:
         identifier = getattr(row, "id", None)
@@ -117,16 +129,29 @@ def _payments(rows: Iterable[RiskTransaction]) -> list[RiskTransaction]:
         ) != (row.posted_at, row.merchant, row.amount, row.currency):
             raise ValueError("Conflicting transaction records share the same identifier")
         unique.setdefault(identifier, row)
-    return sorted(
-        (row for row in unique.values() if row.amount < 0),
-        key=lambda row: (row.posted_at, str(row.id)),
-    )
+    merchant_views: dict[str, tuple[str, str]] = {}
+    currencies: dict[str, str] = {}
+
+    def payment(row: RiskTransaction) -> _Payment:
+        try:
+            display, key = merchant_views[row.merchant]
+        except KeyError:
+            display, key = _merchant_display(row.merchant), _merchant_key(row.merchant)
+            merchant_views[row.merchant] = display, key
+        try:
+            currency = currencies[row.currency]
+        except KeyError:
+            currency = currencies[row.currency] = _currency_key(row.currency)
+        return _Payment(row.id, row.posted_at, display, key, -row.amount, currency)
+
+    payments = (payment(row) for row in unique.values() if row.amount < 0)
+    return sorted(payments, key=lambda row: (row.posted_at, str(row.id)))
 
 
 def _references(
-    rows: list[RiskTransaction],
+    rows: list[_Payment],
     config: RiskSignalConfig,
-    terminal: RiskTransaction | None = None,
+    terminal: _Payment | None = None,
 ) -> list[UUID]:
     limit = config.max_transaction_references
     if len(rows) <= limit:
@@ -137,16 +162,14 @@ def _references(
     return [*earlier[: max(0, limit - 1)], terminal.id]
 
 
-def _duplicate_signals(rows: list[RiskTransaction], config: RiskSignalConfig) -> list[RiskSignal]:
-    grouped: dict[tuple[str, Decimal, str], list[RiskTransaction]] = defaultdict(list)
+def _duplicate_signals(rows: list[_Payment], config: RiskSignalConfig) -> list[RiskSignal]:
+    grouped: dict[tuple[str, Decimal, str], list[_Payment]] = defaultdict(list)
     for row in rows:
-        grouped[(_merchant_key(row.merchant), abs(row.amount), _currency_key(row.currency))].append(
-            row
-        )
+        grouped[(row.merchant_key, row.amount, row.currency)].append(row)
 
     signals: list[RiskSignal] = []
     for (merchant, amount, currency), candidates in sorted(grouped.items()):
-        cluster: list[RiskTransaction] = []
+        cluster: list[_Payment] = []
         for row in candidates:
             if (
                 cluster
@@ -192,10 +215,10 @@ def _duplicate_signal(rows, merchant, amount, currency, config) -> RiskSignal:
     )
 
 
-def _velocity_signals(rows: list[RiskTransaction], config: RiskSignalConfig) -> list[RiskSignal]:
-    grouped: dict[tuple[date, str], list[RiskTransaction]] = defaultdict(list)
+def _velocity_signals(rows: list[_Payment], config: RiskSignalConfig) -> list[RiskSignal]:
+    grouped: dict[tuple[date, str], list[_Payment]] = defaultdict(list)
     for row in rows:
-        grouped[(row.posted_at, _currency_key(row.currency))].append(row)
+        grouped[(row.posted_at, row.currency)].append(row)
     signals: list[RiskSignal] = []
     for (day, currency), items in sorted(grouped.items()):
         if len(items) < config.velocity_minimum_payments:
@@ -251,23 +274,21 @@ class _RunningMedian:
         return len(self.lower) + len(self.upper)
 
 
-def _amount_deviation_signals(
-    rows: list[RiskTransaction], config: RiskSignalConfig
-) -> list[RiskSignal]:
-    grouped: dict[tuple[str, str], list[RiskTransaction]] = defaultdict(list)
+def _amount_deviation_signals(rows: list[_Payment], config: RiskSignalConfig) -> list[RiskSignal]:
+    grouped: dict[tuple[str, str], list[_Payment]] = defaultdict(list)
     for row in rows:
-        grouped[(_merchant_key(row.merchant), _currency_key(row.currency))].append(row)
+        grouped[(row.merchant_key, row.currency)].append(row)
 
     signals: list[RiskSignal] = []
     for (merchant, currency), items in sorted(grouped.items()):
         history = _RunningMedian()
-        history_references: list[RiskTransaction] = []
+        history_references: list[_Payment] = []
         for _, same_day in groupby(items, key=lambda item: item.posted_at):
             day_items = list(same_day)
             if len(history) >= config.amount_minimum_history:
                 baseline = history.value()
                 for row in day_items:
-                    observed = abs(row.amount)
+                    observed = row.amount
                     if baseline <= 0 or observed <= baseline * config.amount_multiplier:
                         continue
                     references = _references([*history_references, row], config, terminal=row)
@@ -303,18 +324,16 @@ def _amount_deviation_signals(
                         )
                     )
             for row in day_items:
-                history.add(abs(row.amount))
+                history.add(row.amount)
                 if len(history_references) < max(0, config.max_transaction_references - 1):
                     history_references.append(row)
     return signals
 
 
-def _new_merchant_signals(
-    rows: list[RiskTransaction], config: RiskSignalConfig
-) -> list[RiskSignal]:
-    by_currency: dict[str, list[RiskTransaction]] = defaultdict(list)
+def _new_merchant_signals(rows: list[_Payment], config: RiskSignalConfig) -> list[RiskSignal]:
+    by_currency: dict[str, list[_Payment]] = defaultdict(list)
     for row in rows:
-        by_currency[_currency_key(row.currency)].append(row)
+        by_currency[row.currency].append(row)
 
     signals: list[RiskSignal] = []
     for currency, items in sorted(by_currency.items()):
@@ -322,9 +341,9 @@ def _new_merchant_signals(
         prior_count = 0
         for _, same_day in groupby(items, key=lambda item: item.posted_at):
             day_items = list(same_day)
-            first_today: dict[str, RiskTransaction] = {}
+            first_today: dict[str, _Payment] = {}
             for row in day_items:
-                merchant = _merchant_key(row.merchant)
+                merchant = row.merchant_key
                 if merchant not in seen:
                     first_today.setdefault(merchant, row)
             if prior_count >= config.new_merchant_minimum_prior_payments:
@@ -345,7 +364,7 @@ def _new_merchant_signals(
                                 "fraudulent."
                             ),
                             evidence={
-                                "merchant": _merchant_display(row.merchant),
+                                "merchant": row.merchant,
                                 "merchant_normalized": merchant,
                                 "currency": currency,
                                 "prior_payment_count": prior_count,
